@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import type { PluginCallFields, PluginCommandResult, PluginEventOf, PluginScheduleHandler } from '@antumi/plugin-sdk'
 import { archive, owed } from './archive.js'
 import { SUBDIR, vault, writable } from './vault.js'
@@ -41,11 +42,14 @@ export const schedules: Record<string, PluginScheduleHandler> = {
   }
 }
 
-export const commands: Record<string, (args: Record<string, unknown> | undefined, context: PluginCallFields) => Promise<PluginCommandResult>> = {
-  async checkVault(_args: Record<string, unknown> | undefined, context: PluginCallFields): Promise<PluginCommandResult> {
-    const folder = await vault(context.settings)
-    if (!folder) return { notice: '还没有设置知识库文件夹：请在设置里填写知识库或笔记仓库的绝对路径。' }
-    if (!(await writable(folder.dir))) return { notice: `知识库文件夹不可写：${folder.dir}` }
-    return { notice: `知识库文件夹可用：${folder.dir}（笔记会写在 ${SUBDIR} 里）` }
-  }
+export async function checkVault(_args: Record<string, unknown> | undefined, context: PluginCallFields): Promise<PluginCommandResult> {
+  const folder = await vault(context.settings)
+  if (!folder) return { notice: '还没有设置知识库文件夹：请在设置里填写知识库或笔记仓库的绝对路径。' }
+  // 自动归档 子目录还没建时检查根目录；已经建了则检查真正要写入的目录。
+  const archiveExists = await stat(folder.dir).then((entry) => entry.isDirectory(), () => false)
+  const checked = archiveExists ? folder.dir : folder.root
+  if (!(await writable(checked))) return { notice: `知识库文件夹不可写：${checked}` }
+  return { notice: `知识库文件夹可用：${folder.root}（笔记会写在 ${SUBDIR} 里）` }
 }
+
+export const commands: Record<string, (args: Record<string, unknown> | undefined, context: PluginCallFields) => Promise<PluginCommandResult>> = { checkVault }

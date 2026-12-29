@@ -1,10 +1,10 @@
 {
   "name": "antumi-plugin-knowledge-archive",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "Archives what an agent's turn settled into a note under your knowledge base.",
+  "description": "Antumi 插件：对话轮次正常结束后，自动总结任务场景、遇到的问题和解决过程，追加到知识库的「自动归档」文件夹。",
   "engines": {
     "node": ">=22.13"
   },

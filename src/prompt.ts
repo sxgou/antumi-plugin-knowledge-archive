@@ -43,7 +43,18 @@ const END = '===== 转写结束 ====='
 function transcript(turn: Turn): string {
   const lines = turn.messages.map((message) => `${message.role === 'user' ? '【用户】' : '【Agent】'}${message.text}`)
   for (const problem of turn.problems) lines.push(`【失败】${problem.tool}: ${problem.summary}`)
-  return clip(lines.join('\n').trim(), ASKED.transcript)
+  const text = lines.join('\n').trim()
+  if (text.length <= ASKED.transcript) return text
+
+  // A turn that ran past what may be asked about at once gives way from its middle, never from its beginning: what
+  // the user asked is what the turn was for, so it comes first and is kept whole. What is left of the run is its
+  // end, since the end is where a turn says what it settled on, and the cut says so rather than looking whole.
+  const asked = lines.findIndex((line) => line.startsWith('【用户】'))
+  const question = asked >= 0 ? lines[asked] ?? '' : ''
+  const MARK = '…（中间省略）…'
+  const room = ASKED.transcript - question.length - MARK.length - 2
+  if (room <= 0) return clip(question, ASKED.transcript)
+  return `${question}\n${MARK}\n${lines.filter((_, index) => index !== asked).join('\n').slice(-room)}`
 }
 
 export function prompt(turn: Turn): string {

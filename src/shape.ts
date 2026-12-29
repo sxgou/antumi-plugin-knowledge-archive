@@ -34,11 +34,16 @@ const oneLine = (text: string): string => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
 // line runs too long the beginning goes, and what is left says so rather than looking whole.
 export const clip = (text: string, max: number): string => (text.length > max ? `…${text.slice(-max)}` : text)
 
-// Hiding happens before clipping, so a key is gone whole rather than cut in half and left behind.
-function hide(text: string, max: number): string {
+// A key is hidden before a field is clipped, so it is gone whole rather than cut in half and left behind.
+export function redact(text: string): string {
   let out = text
   for (const pattern of SECRETS) out = out.replace(pattern, HIDDEN)
-  return clip(oneLine(out), max)
+  return out
+}
+
+// A field is one line and so long: what the user pasted is hidden, then what is left is kept to its end.
+function hide(text: string, max: number): string {
+  return clip(oneLine(redact(text)), max)
 }
 
 // How much of a conversation may be asked about at once. The host caps a plugin's prompt, and the transcript is

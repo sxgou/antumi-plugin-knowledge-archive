@@ -47,12 +47,22 @@ describe('the ask', () => {
   })
 
   it('asks about no more than a turn, however long it ran', () => {
-    const ask = prompt(turn([{ role: 'user', text: 'a'.repeat(ASKED.transcript + 500) }]))
-    // The transcript is the part of the ask that grows, so it is the part that gives way, and what was cut is
-    // marked as gone rather than left looking whole.
-    const asked = ask.slice(ask.indexOf('===== 对话转写 =====') + '===== 对话转写 ====='.length, ask.indexOf('===== 转写结束 =====')).trim()
-    expect(asked).toBe(`…${'a'.repeat(ASKED.transcript)}`)
-    expect(ask).not.toContain('a'.repeat(ASKED.transcript + 1))
+    const ask = prompt(turn([
+      { role: 'user', text: '把登录修好' },
+      { role: 'assistant', text: 'a'.repeat(ASKED.transcript) },
+      { role: 'assistant', text: 'b'.repeat(ASKED.transcript) },
+      { role: 'user', text: '再问一句' },
+      { role: 'assistant', text: '好了。' }
+    ]))
+    const said = ask.slice(ask.indexOf('===== 对话转写 =====') + '===== 对话转写 ====='.length, ask.indexOf('===== 转写结束 =====')).trim()
+    // The transcript is the part of the ask that grows, so it is the part that gives way. A run that ran past what
+    // may be asked about at once gives way from its middle, so what the user asked stays whole and first, the cut
+    // says so, and the end — where the turn says what it settled on — stays too.
+    expect(said.startsWith('【用户】把登录修好')).toBe(true)
+    expect(said).toContain('…（中间省略）…')
+    expect(said).toContain('【Agent】好了。')
+    expect(said).not.toContain('a'.repeat(ASKED.transcript))
+    expect(said.length).toBeLessThanOrEqual(ASKED.transcript)
   })
 
   it('asks about a message as it was said, and does not trim it here', () => {

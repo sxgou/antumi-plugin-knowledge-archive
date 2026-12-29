@@ -1,11 +1,15 @@
 import path from 'node:path'
 import type { PluginHostClient, PluginHostResult } from '@antumi/plugin-sdk'
-import { ASKED, clip } from './shape.js'
+import { ASKED, clip, redact } from './shape.js'
 
 // The turn that just ended, as the chat shows it: what was asked, what the agent said, and the tool calls
-// that failed on the way. The host hands items back newest last.
+// that failed on the way. The host hands a conversation's history back newest last, a page at a time, and hands
+// back the cursor for the page before it.
 
 const PAGE = 100
+// A conversation can run to years, and a turn the user has moved on from is looked for by paging back to it.
+// A turn not found in this many pages is left alone rather than looked for forever.
+const PAGES = 10
 
 type Item = PluginHostResult<'conversations.items'>['items'][number]
 type Conversation = PluginHostResult<'conversations.get'>['conversation']
@@ -41,7 +45,7 @@ function said(items: readonly Item[]): Turn['messages'] {
     if (item.kind === 'assistant' && item.streaming) continue
     const text = item.text.trim()
     if (!text) continue
-    out.push({ role: item.kind, text: clip(text, ASKED.message) })
+    out.push({ role: item.kind, text: clip(redact(text), ASKED.message) })
   }
   return out
 }
@@ -52,7 +56,7 @@ function problems(items: readonly Item[]): Turn['problems'] {
   const out: Turn['problems'] = []
   for (const item of items) {
     if (item.kind !== 'tool' || (item.status !== 'failed' && item.status !== 'denied')) continue
-    const summary = clip([item.summary, item.excerpt ?? ''].join(' ').trim(), ASKED.tool)
+    const summary = clip(redact([item.summary, item.excerpt ?? ''].join(' ').trim()), ASKED.tool)
     if (!summary || out.some((seen) => seen.summary === summary)) continue
     out.push({ tool: item.name, summary })
     if (out.length >= 5) break
@@ -60,27 +64,61 @@ function problems(items: readonly Item[]): Turn['problems'] {
   return out
 }
 
-export async function readTurn(host: PluginHostClient, conversationId: string): Promise<Turn | null> {
-  const { conversation } = await host.call('conversations.get', { id: conversationId })
-  if (unreadable(conversation)) return null
-  const { items } = await host.call('conversations.items', { id: conversationId, limit: PAGE })
-  // The turn that just ended is the last one the host has settled, whatever came of it.
-  let last: Item | undefined
+// The heading of a note, read from the conversation rather than from the turn: a name, and the folders it ran in.
+const heading = (conversation: Conversation): Pick<Turn, 'title' | 'projects'> => ({
+  title: redact(conversation.title),
+  projects: [...new Set(conversation.projects.map((project) => path.basename(project)).filter(Boolean))]
+})
+
+// One page of a conversation's history, and the cursor for the page before it. There is no cursor once the
+// oldest page has been read, which is how a caller knows to stop.
+async function page(host: PluginHostClient, conversationId: string, before?: string): Promise<{ items: readonly Item[]; before: string | null }> {
+  const result = await host.call('conversations.items', { id: conversationId, limit: PAGE, ...(before ? { before } : {}) })
+  return { items: result.items, before: result.before }
+}
+
+// The turn the user is looking at, which is the one that ended last. A conversation with no settled turn has
+// nothing to write up, and reading its whole history to find out would be no way to find out.
+export async function latestCompletedTurnId(host: PluginHostClient, conversationId: string): Promise<string | null> {
+  const { items } = await page(host, conversationId)
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]
     if (!item) continue
-    if (item.kind === 'turn' && item.state === 'completed') {
-      last = item
-      break
+    if (item.kind === 'turn' && item.state === 'completed') return item.id
+  }
+  return null
+}
+
+// What one turn was. A turn the user has moved on from is found by paging back to it, so a note is written up
+// for the turn that is owed rather than for whichever turn is latest now.
+export async function readTurn(host: PluginHostClient, conversationId: string, turnId?: string): Promise<Turn | null> {
+  const { conversation } = await host.call('conversations.get', { id: conversationId })
+  if (unreadable(conversation)) return null
+
+  const write = (id: string, items: readonly Item[]): Turn => ({
+    id,
+    ...heading(conversation),
+    messages: said(items),
+    problems: problems(items)
+  })
+
+  if (!turnId) {
+    const { items } = await page(host, conversationId)
+    for (let index = items.length - 1; index >= 0; index--) {
+      const item = items[index]
+      if (!item) continue
+      if (item.kind === 'turn' && item.state === 'completed') return write(item.id, segment(items, index))
     }
+    return null
   }
-  if (!last) return null
-  const own = segment(items, items.indexOf(last))
-  return {
-    id: last.id,
-    title: conversation.title,
-    projects: [...new Set(conversation.projects.map((project) => path.basename(project)).filter(Boolean))],
-    messages: said(own),
-    problems: problems(own)
+
+  let before: string | null = null
+  for (let walked = 0; walked < PAGES; walked++) {
+    const pageOf = await page(host, conversationId, before ?? undefined)
+    const found = pageOf.items.find((item) => item?.kind === 'turn' && item.id === turnId)
+    if (found) return write(found.id, segment(pageOf.items, pageOf.items.indexOf(found)))
+    if (!pageOf.before) return null
+    before = pageOf.before
   }
+  return null
 }

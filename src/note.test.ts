@@ -125,4 +125,15 @@ describe('a note a turn is written into', () => {
     expect(text.startsWith('# 我自己写的\n\n一句话。\n')).toBe(true)
     expect(text).toContain('## 2026-12-29 14:05 · 修登录')
   })
+
+  it('adds to a note that is there but empty, rather than opening it again', async () => {
+    const root = await folder()
+    await mkdir(path.join(root, SUBDIR), { recursive: true })
+    await writeFile(path.join(root, SUBDIR, '2026-12.md'), '', 'utf8')
+    await write(await pointed(root), turn('修登录'), fields, day)
+    const text = await filed(root, day)
+    // An empty note is still a note that is there, so nothing opens it a second time: the turn is added under it.
+    expect(text.startsWith('## 2026-12-29 14:05 · 修登录')).toBe(true)
+    expect(text).not.toContain('# 任务自动归档 · 2026-12')
+  })
 })

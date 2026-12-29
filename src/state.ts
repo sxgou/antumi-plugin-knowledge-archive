@@ -51,12 +51,20 @@ async function put(host: PluginHostClient, key: string, marks: Mark[]): Promise<
 const owedKey = (conversationId: string): string => OWED + conversationId
 const filedKey = (conversationId: string): string => FILED + conversationId
 
-// The conversations the plugin still owes a note for.
-export async function owedIds(host: PluginHostClient): Promise<string[]> {
-  const out: string[] = []
+// Record a turn as owed, before any model call.
+export async function owe(host: PluginHostClient, conversationId: string, turnId: string): Promise<void> {
+  const held = await read(host, owedKey(conversationId))
+  const rest = held.filter((mark) => mark.turnId !== turnId)
+  await put(host, owedKey(conversationId), [...rest, { turnId, at: Date.now(), attempts: 0 }])
+}
+
+// The turns the plugin still owes a note for, across all conversations.
+export async function owedTurns(host: PluginHostClient): Promise<Array<{ conversationId: string; turnId: string }>> {
+  const out: Array<{ conversationId: string; turnId: string }> = []
   for (const key of await host.storage.keys(OWED)) {
     const conversationId = key.slice(OWED.length)
-    if (conversationId && (await read(host, key)).length) out.push(conversationId)
+    if (!conversationId) continue
+    for (const mark of await read(host, key)) out.push({ conversationId, turnId: mark.turnId })
   }
   return out
 }

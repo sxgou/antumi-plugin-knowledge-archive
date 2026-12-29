@@ -1,6 +1,8 @@
 import { stat } from 'node:fs/promises'
 import type { PluginCallFields, PluginCommandResult, PluginEventOf, PluginScheduleHandler } from '@antumi/plugin-sdk'
-import { archive, owed } from './archive.js'
+import { owed } from './archive.js'
+import * as state from './state.js'
+import { latestCompletedTurnId } from './turn.js'
 import { SUBDIR, vault, writable } from './vault.js'
 
 // The three ways in, and what each is for.
@@ -23,7 +25,10 @@ export function events() {
       // A turn that went badly has nothing to archive yet: what the user asked for did not happen.
       if (event.data.outcome !== 'completed') return
       try {
-        await archive(context.host, context.settings, event.data.conversationId)
+        // Find the turn's id, record it as owed, and return immediately. The actual archiving happens in the
+        // schedule, which has a time budget and can process multiple turns without missing any.
+        const turnId = await latestCompletedTurnId(context.host, event.data.conversationId)
+        if (turnId) await state.owe(context.host, event.data.conversationId, turnId)
       } catch (error) {
         say(`knowledge-archive: ${message(error)}`)
       }
@@ -34,7 +39,7 @@ export function events() {
 export const schedules: Record<string, PluginScheduleHandler> = {
   async retry(context: PluginCallFields): Promise<void> {
     try {
-      const wrote = await owed(context.host, context.settings)
+      const wrote = await owed(context.host, context.settings, { signal: context.signal })
       if (wrote) say(`knowledge-archive: 补记了 ${wrote} 个对话的归档`)
     } catch (error) {
       say(`knowledge-archive: ${message(error)}`)

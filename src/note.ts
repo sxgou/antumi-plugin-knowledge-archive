@@ -41,22 +41,32 @@ export function note(vault: Vault, at: number): string {
   return path.join(vault.dir, `${month(at)}.md`)
 }
 
+// What a note holds now, or nothing when it is not there yet. A note that is there but cannot be read is not
+// nothing: the error is passed on, so the turn stays owed rather than its note being written over.
+async function read(file: string): Promise<string | null> {
+  try {
+    return await readFile(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
 // A turn is written into the note for the month it happened in. The folder is made if the user has not made it
-// yet, and a note that already exists is appended to rather than rewritten.
+// yet, and a note that is already there — one the user wrote in themselves, or one this plugin wrote last month —
+// is added to rather than rewritten.
 export async function write(vault: Vault, turn: Turn, fields: Fields, at: number): Promise<string> {
   await mkdir(vault.dir, { recursive: true })
   const file = note(vault, at)
   const block = paragraph(turn, fields, at)
-  let before = ''
-  try {
-    before = await readFile(file, 'utf8')
-  } catch {
-    // A note that does not exist yet is one this plugin is the first to write.
-  }
-  if (!before) {
-    await writeFile(file, `${opening(vault, `${TITLE} · ${month(at)}`)}\n${block}\n`)
+  const before = await read(file)
+  if (before === null) {
+    // 'wx' rather than a plain write, so a note that appears between reading and writing is not written over.
+    await writeFile(file, `${opening(vault, `${TITLE} · ${month(at)}`)}\n${block}\n`, { flag: 'wx' })
     return file
   }
-  await appendFile(file, `${before.endsWith('\n') ? '' : '\n'}\n${block}\n`)
+  // A blank line keeps this turn off whatever was there before. A note with nothing in it needs no such line.
+  const gap = before.length ? `${before.endsWith('\n') ? '' : '\n'}\n` : ''
+  await appendFile(file, `${gap}${block}\n`)
   return file
 }

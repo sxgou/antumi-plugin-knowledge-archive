@@ -13,18 +13,28 @@ import { readTurn } from './turn.js'
 const MAX_TOKENS = 2_048
 
 // A turn the host would not show, or one that has already had its way with, is left alone.
-export async function archive(host: PluginHostClient, settings: PluginCallFields['settings'], conversationId: string): Promise<boolean> {
+export async function archive(host: PluginHostClient, settings: PluginCallFields['settings'], conversationId: string, turnId?: string): Promise<boolean> {
   const folder = await vault(settings)
   if (!folder) return false
   let turn
   try {
-    turn = await readTurn(host, conversationId)
+    turn = await readTurn(host, conversationId, turnId)
   } catch {
+    // If a specific turn was asked for but could not be read, clear the pending mark.
+    if (turnId) await state.forget(host, conversationId, turnId)
     return false
   }
-  if (!turn) return false
+  if (!turn) {
+    // If a specific turn was asked for but not found, clear the pending mark.
+    if (turnId) await state.forget(host, conversationId, turnId)
+    return false
+  }
   // A turn already had its way with is not asked about again, however it ended.
-  if ((await state.filed(host, conversationId)).includes(turn.id)) return false
+  if ((await state.filed(host, conversationId)).includes(turn.id)) {
+    // Clear any pending mark for this turn.
+    if (turnId) await state.forget(host, conversationId, turnId)
+    return false
+  }
   // Record the try before any slow host call: a call that hits the host's limit or a crash then
   // leaves a pending mark instead of losing the turn, and the retry schedule picks it up later.
   if (!(await state.attempt(host, conversationId, turn.id))) return false
@@ -40,8 +50,8 @@ export async function archive(host: PluginHostClient, settings: PluginCallFields
   const fields = answer(asked.text)
   if (!fields) {
     // The model had nothing to say, or said it in a way that could not be read. Either way there is no note,
-    // and asking again would only ask again.
-    await state.forget(host, conversationId, turn.id)
+    // and asking again would only ask again. Record as processed.
+    await state.settle(host, conversationId, turn.id)
     return false
   }
   try {
@@ -54,12 +64,17 @@ export async function archive(host: PluginHostClient, settings: PluginCallFields
   return true
 }
 
-// Every conversation the plugin still owes a note for, one at a time, since a turn that went unfiled is a turn
+// Every turn the plugin still owes a note for, one at a time, since a turn that went unfiled is a turn
 // the user will look for later.
-export async function owed(host: PluginHostClient, settings: PluginCallFields['settings']): Promise<number> {
+export async function owed(host: PluginHostClient, settings: PluginCallFields['settings'], options?: { signal?: AbortSignal; budgetMs?: number }): Promise<number> {
+  const budgetMs = options?.budgetMs ?? 35_000
+  const started = Date.now()
   let wrote = 0
-  for (const conversationId of await state.owedIds(host)) {
-    if (await archive(host, settings, conversationId)) wrote += 1
+  const turns = await state.owedTurns(host)
+  for (const { conversationId, turnId } of turns) {
+    // Check if we've run out of time or been cancelled before starting the next turn.
+    if (options?.signal?.aborted || Date.now() - started >= budgetMs) break
+    if (await archive(host, settings, conversationId, turnId)) wrote += 1
   }
   return wrote
 }

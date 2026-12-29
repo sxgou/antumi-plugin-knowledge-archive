@@ -97,20 +97,27 @@ type Given = {
   settings?: Record<string, string | boolean>
   // What the host has to show, per conversation. A conversation that is not here is one the host does not have.
   chats?: Record<string, { chat?: Partial<Conversation>; page?: Item[] }>
+  // A conversation the host hands back a page at a time, oldest page first, and the cursor a page gives points at
+  // the page before it. Only a test that wants to check where a turn's words are cut from needs it.
+  pages?: Record<string, Item[][]>
   says?: unknown[]
   // Turns an earlier run of the plugin left owed, which is what the host's storage looks like to a new run.
   owed?: Record<string, string[]>
   // Whether the model can be reached, the way an outage or a rate limit looks to a plugin. A test that wants the
   // model to come back mid-test hands over a function instead.
   unavailable?: boolean | (() => boolean)
+  // What a read of the conversation is answered with, the way an outage or a rate limit looks to a plugin. A test
+  // that wants the host to come back mid-test hands over a function instead.
+  refused?: string | (() => string | null)
 }
 
 // The plugin as Antumi runs it, with a conversation, a page of its history, and a model that says what it is told to.
 function setup(given: Given = {}): Plugin {
-  const { chats, says, owed: held, unavailable, ...rest } = given
+  const { chats, says, owed: held, unavailable, pages, refused, ...rest } = given
   const shown = chats ?? { c1: { page } }
   const queue = [...(says ?? [note])]
   const down = typeof unavailable === 'function' ? unavailable : () => unavailable === true
+  const no = typeof refused === 'function' ? refused : () => refused ?? null
   const plugin = testPlugin({
     ...rest,
     manifest,
@@ -121,11 +128,22 @@ function setup(given: Given = {}): Plugin {
     commands,
     answers: {
       'conversations.get': ({ id }) => {
+        const code = no()
+        if (code) throw new PluginHostError(code, 'the host is not answering')
         const found = shown[id]
         if (!found) throw new PluginHostError('not-found', 'no such conversation')
         return { conversation: chat(id, found.chat) }
       },
-      'conversations.items': ({ id }) => ({ items: shown[id]?.page ?? [], before: null }),
+      'conversations.items': ({ id, before }) => {
+        const code = no()
+        if (code) throw new PluginHostError(code, 'the host is not answering')
+        const walk = pages?.[id]
+        if (walk) {
+          const at = before === undefined ? walk.length - 1 : Number(before)
+          return { items: walk[at] ?? [], before: at > 0 ? String(at - 1) : null }
+        }
+        return { items: shown[id]?.page ?? [], before: null }
+      },
       'model.ask': () => {
         if (down()) throw new PluginHostError('failed', 'the model is not available')
         const next = queue.shift() ?? note
@@ -261,6 +279,21 @@ describe('a turn that ended well', () => {
     const text = await filed(root)
     expect(text).not.toContain('sk-abcdefghijklmnopqrstuvwxyz')
     expect(text).toContain('[已隐藏]')
+  })
+
+  it('hides a key in the name of the conversation itself', async () => {
+    const root = await folder()
+    // A key pasted into a command line often ends up in the name the conversation was given, and the name goes into
+    // the note twice over: in the heading's own words and in the line that says which conversation it was.
+    const plugin = setup({
+      settings: { vaultPath: root },
+      chats: { c1: { chat: { title: 'sk-abcdefghijklmnopqrstuv' }, page: [user('修一下'), agent('好了。'), turn('turn-2')] } }
+    })
+    await plugin.event('turn.ended', ended())
+    await plugin.schedule('retry')
+    const text = await filed(root)
+    expect(text).toContain('- 会话：[已隐藏]')
+    expect(text).not.toContain('sk-abcdefghijklmnopqrstuv')
   })
 
   it('appends to a note that is already there, and does not change what was in it', async () => {
@@ -406,6 +439,38 @@ describe('when the model cannot be reached', () => {
   })
 })
 
+describe('when the host will not answer', () => {
+  it('keeps a turn owed when the host would not answer for it', async () => {
+    const root = await folder()
+    let down = true
+    const plugin = setup({ settings: { vaultPath: root }, owed: { c1: ['turn-1'] }, refused: () => (down ? 'failed' : null) })
+    await plugin.schedule('retry')
+    // A host that will not answer says nothing about the turn itself, so the turn is not given up on: what was owed
+    // stays owed, and the next run of the schedule tries again.
+    expect(asks(plugin)).toBe(0)
+    expect(kept(plugin)).toContain('pending:c1')
+    await expect(filed(root)).rejects.toThrow()
+
+    down = false
+    await plugin.schedule('retry')
+    // The turn still owed is read again, and this time a note comes of it.
+    expect(asks(plugin)).toBe(1)
+    expect(await filed(root)).toContain('把 token 加进配置')
+    expect(kept(plugin)).toContain('done:c1')
+  })
+
+  it('gives up on a conversation the host will not show', async () => {
+    const root = await folder()
+    const plugin = setup({ settings: { vaultPath: root }, owed: { 'c-gone': ['turn-1'] }, refused: () => 'not-found' })
+    await plugin.schedule('retry')
+    // A conversation the host will not show is not coming back, so what was owed for it is given up on rather than
+    // asked about again every few minutes until the mark ran out of days.
+    expect(asks(plugin)).toBe(0)
+    expect(kept(plugin)).not.toContain('pending:c-gone')
+    await expect(filed(root)).rejects.toThrow()
+  })
+})
+
 describe('the retry', () => {
   it('writes what was owed, and says so', async () => {
     const root = await folder()
@@ -437,6 +502,32 @@ describe('the retry', () => {
     expect(await filed(root)).toContain('把 token 加进配置')
     expect(kept(plugin)).toContain('done:c1')
     expect(kept(plugin)).not.toContain('pending:c1')
+  })
+
+  it('reads a turn whose words run onto an earlier page', async () => {
+    const root = await folder()
+    const plugin = setup({
+      settings: { vaultPath: root },
+      owed: { c1: ['turn-1'] },
+      // A page can end between a turn's last message and its marker, so the marker a turn is looked up by is not
+      // always on the page the turn's words are on.
+      pages: {
+        c1: [
+          [user('更早的提问'), agent('更早的回复')],
+          [turn('turn-1')],
+          [user('最新的问题'), agent('最新的回复'), turn('turn-2')]
+        ]
+      }
+    })
+    await plugin.schedule('retry')
+    // The page the marker is on is read back for the words it holds, and the pages before it are read too rather
+    // than the turn being cut where the page ends. What came after the turn is not asked about.
+    expect(asked(plugin)).toContain('更早的提问')
+    expect(asked(plugin)).toContain('更早的回复')
+    expect(asked(plugin)).not.toContain('最新的问题')
+    expect(asked(plugin)).not.toContain('最新的回复')
+    expect(await filed(root)).toContain('把 token 加进配置')
+    expect(kept(plugin)).toContain('done:c1')
   })
 
   it('leaves a turn alone once it has been tried enough', async () => {

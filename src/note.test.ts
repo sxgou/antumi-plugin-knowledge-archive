@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -135,5 +135,20 @@ describe('a note a turn is written into', () => {
     // An empty note is still a note that is there, so nothing opens it a second time: the turn is added under it.
     expect(text.startsWith('## 2026-12-29 14:05 · 修登录')).toBe(true)
     expect(text).not.toContain('# 任务自动归档 · 2026-12')
+  })
+
+  it('leaves a note it cannot read alone, rather than writing over it', async () => {
+    const root = await folder()
+    await mkdir(path.join(root, SUBDIR), { recursive: true })
+    const file = path.join(root, SUBDIR, '2026-12.md')
+    await writeFile(file, '# 我自己写的\n\n一句话。\n', 'utf8')
+    await chmod(file, 0o000)
+    try {
+      // A note the plugin cannot read is not a note it may write over: what is there stays, and the turn stays owed.
+      await expect(write(await pointed(root), turn('修登录'), fields, day)).rejects.toThrow()
+    } finally {
+      await chmod(file, 0o600)
+    }
+    expect(await filed(root, day)).toBe('# 我自己写的\n\n一句话。\n')
   })
 })

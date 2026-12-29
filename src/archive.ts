@@ -1,4 +1,4 @@
-import type { PluginCallFields, PluginHostClient } from '@antumi/plugin-sdk'
+import { PluginHostError, type PluginCallFields, type PluginHostClient } from '@antumi/plugin-sdk'
 import { answer } from './answer.js'
 import { prompt } from './prompt.js'
 import { write } from './note.js'
@@ -19,9 +19,11 @@ export async function archive(host: PluginHostClient, settings: PluginCallFields
   let turn
   try {
     turn = await readTurn(host, conversationId, turnId)
-  } catch {
-    // If a specific turn was asked for but could not be read, clear the pending mark.
-    if (turnId) await state.forget(host, conversationId, turnId)
+  } catch (error) {
+    // Only a permanent reason to give up on a turn clears what was owed: a conversation the host no longer has, or
+    // one it will not show. A host that is down, or rate-limited, says nothing about the turn itself, so the turn
+    // stays owed and the next run of the schedule tries again.
+    if (turnId && error instanceof PluginHostError && error.code === 'not-found') await state.forget(host, conversationId, turnId)
     return false
   }
   if (!turn) {

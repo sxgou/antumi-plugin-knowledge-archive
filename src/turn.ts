@@ -112,13 +112,29 @@ export async function readTurn(host: PluginHostClient, conversationId: string, t
     return null
   }
 
+  // A turn's own words run from the marker of the turn before it to this one's, and that marker is not always on
+  // the page the turn began on: a page can end between a turn's last message and its marker. So an older page is
+  // read and joined in front, up to the same limit, until there is a marker to run from.
   let before: string | null = null
+  let items: readonly Item[] = []
+  let at = -1
   for (let walked = 0; walked < PAGES; walked++) {
     const pageOf = await page(host, conversationId, before ?? undefined)
-    const found = pageOf.items.find((item) => item?.kind === 'turn' && item.id === turnId)
-    if (found) return write(found.id, segment(pageOf.items, pageOf.items.indexOf(found)))
-    if (!pageOf.before) return null
+    // An older page goes in front of what has been read so far, since history comes back newest last.
+    items = [...pageOf.items, ...items]
+    const here = items.findIndex((item) => item?.kind === 'turn' && item.id === turnId)
+    if (here >= 0 && items.slice(0, here).some((item) => item?.kind === 'turn')) {
+      // The turn before this one closed on a page already read, so this turn's own words are whole here.
+      at = here
+      break
+    }
+    if (!pageOf.before) {
+      // The oldest page has been read and holds no marker before this turn, so there is none to run from.
+      at = here
+      break
+    }
     before = pageOf.before
   }
-  return null
+  if (at < 0) return null
+  return write(turnId, segment(items, at))
 }

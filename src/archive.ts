@@ -25,15 +25,16 @@ export async function archive(host: PluginHostClient, settings: PluginCallFields
   if (!turn) return false
   // A turn already had its way with is not asked about again, however it ended.
   if ((await state.filed(host, conversationId)).includes(turn.id)) return false
+  // Record the try before any slow host call: a call that hits the host's limit or a crash then
+  // leaves a pending mark instead of losing the turn, and the retry schedule picks it up later.
+  if (!(await state.attempt(host, conversationId, turn.id))) return false
   let asked
   try {
     // The model is asked to answer as data about the conversation, never as the conversation's own model:
     // what it returns is a note, or nothing.
     asked = await host.call('model.ask', { prompt: prompt(turn), maxTokens: MAX_TOKENS })
   } catch {
-    // The model could not be reached, or was refused. Nothing is written and nothing is lost: the turn is
-    // owed, and the next try reads it again.
-    await state.hold(host, conversationId, turn.id)
+    // The model could not be reached, was refused, or the call was cut off. The turn stays owed.
     return false
   }
   const fields = answer(asked.text)
@@ -46,7 +47,7 @@ export async function archive(host: PluginHostClient, settings: PluginCallFields
   try {
     await write(folder, turn, fields, Date.now())
   } catch {
-    await state.hold(host, conversationId, turn.id)
+    // The pending mark from the attempt stays, so the retry schedule writes it later.
     return false
   }
   await state.settle(host, conversationId, turn.id)

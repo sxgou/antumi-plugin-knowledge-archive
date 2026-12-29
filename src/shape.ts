@@ -44,9 +44,9 @@ function hide(text: string, max: number): string {
 // How much of a conversation may be asked about at once. The host caps a plugin's prompt, and the transcript is
 // the only part of it that grows, so the longest messages are the ones that give way.
 export const ASKED = {
-  message: 2_000,
-  tool: 300,
-  transcript: 12_000
+  message: 1_200,
+  tool: 200,
+  transcript: 4_000
 } as const
 
 // How long a note may run: a note is read later by someone who was not in the conversation, and a page of

@@ -81,11 +81,16 @@ export async function forget(host: PluginHostClient, conversationId: string, tur
   await put(host, owedKey(conversationId), kept)
 }
 
-// A turn is owed: the note did not get written, so the next try is owed one too — until it has been tried
-// enough, at which point the turn is left to the user and the conversation comes off the list.
-export async function hold(host: PluginHostClient, conversationId: string, turnId: string): Promise<void> {
+// A try starts: count it and keep the turn owed before asking the model, so a call cut off mid-way
+// (the host's call limit, a crash, a timeout) still leaves it for the retry schedule. false: tried enough.
+export async function attempt(host: PluginHostClient, conversationId: string, turnId: string): Promise<boolean> {
   const held = await read(host, owedKey(conversationId))
   const tried = (held.find((mark) => mark.turnId === turnId)?.attempts ?? 0) + 1
   const rest = held.filter((mark) => mark.turnId !== turnId)
-  await put(host, owedKey(conversationId), tried < ATTEMPTS ? [...rest, { turnId, at: Date.now(), attempts: tried }] : rest)
+  if (tried > ATTEMPTS) {
+    await put(host, owedKey(conversationId), rest)
+    return false
+  }
+  await put(host, owedKey(conversationId), [...rest, { turnId, at: Date.now(), attempts: tried }])
+  return true
 }

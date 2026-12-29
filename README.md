@@ -2,7 +2,7 @@
 
 **插件名称：知识库自动归档**  
 **插件 ID：`sxgou.knowledge-archive`**  
-**版本：0.1.2**  
+**版本：0.1.3**  
 **适用：Antumi 插件接口 0.25.0 及以上**
 
 ## 插件介绍
@@ -23,7 +23,7 @@
 **从插件市场安装**（上架后）：打开 Antumi 左下角的「插件市场」，搜索「知识库自动归档」，点「安装」。
 
 **从 GitHub Release 安装**：打开「设置 → 插件 → 从其他位置安装 → GitHub Release」，填
-`sxgou/antumi-plugin-knowledge-archive`，标签填 `v0.1.2`，确认访问清单后安装。
+`sxgou/antumi-plugin-knowledge-archive`，标签填 `v0.1.3`，确认访问清单后安装。
 
 **源码或本地安装**：
 
@@ -37,7 +37,7 @@ npm run check
 `npm run check` 会做类型检查、测试和打包，得到：
 
 - `dist/plugin/`：开发模式加载的目录；
-- `dist/antumi-plugin-knowledge-archive-0.1.2.zip`：Release 上传的安装包。
+- `dist/antumi-plugin-knowledge-archive-0.1.3.zip`：Release 上传的安装包。
 
 在 Antumi 打开「设置 → 插件」→「开发者模式」→「加载开发中的插件」，选择 `dist/plugin/` 目录（不要选 `dist/`）。
 

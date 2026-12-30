@@ -1,6 +1,6 @@
 {
   "id": "sxgou.knowledge-archive",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "name": "知识库自动归档",
   "description": "对话轮次正常结束后，自动总结任务场景、遇到的问题和解决过程，追加到知识库的「自动归档」文件夹。需要先在插件设置里填写知识库文件夹的绝对路径；整理使用 Antumi 的小任务模型，不跟随会话里选的模型。",
   "translations": {

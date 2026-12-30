@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { PluginHostError, type PluginEventData, type PluginHostResult } from '@antumi/plugin-sdk'
@@ -165,6 +165,17 @@ const asks = (plugin: Plugin): number => plugin.calls.filter((each) => each.meth
 
 // What the plugin kept of the conversation, which is a turn's id and when it was tried, and nothing else.
 const kept = (plugin: Plugin): string => JSON.stringify([...plugin.storage.entries()])
+
+// The turns a conversation is still owed, in the order they were written down.
+const owedTurnIds = (plugin: Plugin, conversationId: string): string[] => {
+  const held: unknown = plugin.storage.get(`pending:${conversationId}`)
+  if (!Array.isArray(held)) return []
+  const turns: string[] = []
+  for (const mark of held) {
+    if (mark && typeof mark === 'object' && !Array.isArray(mark) && typeof mark.turnId === 'string') turns.push(mark.turnId)
+  }
+  return turns
+}
 
 // A turn ending, as the host reports it.
 const ended = (outcome = 'completed', conversationId = 'c1'): PluginEventData<'turn.ended'> => ({
@@ -566,6 +577,102 @@ describe('the retry', () => {
     expect(text).toContain('第二条会话的笔记')
   })
 
+  it('writes up a few turns at a time, and leaves the rest for the next run', async () => {
+    const root = await folder()
+    const plugin = setup({
+      settings: { vaultPath: root },
+      chats: {
+        c1: { page: [user('第一句提问'), agent('第一句回复。'), turn('turn-1')] },
+        c2: { page: [user('第二句提问'), agent('第二句回复。'), turn('turn-2')] },
+        c3: { page: [user('第三句提问'), agent('第三句回复。'), turn('turn-3')] },
+        c4: { page: [user('第四句提问'), agent('第四句回复。'), turn('turn-4')] },
+        c5: { page: [user('第五句提问'), agent('第五句回复。'), turn('turn-5')] },
+        c6: { page: [user('第六句提问'), agent('第六句回复。'), turn('turn-6')] }
+      },
+      owed: { c1: ['turn-1'], c2: ['turn-2'], c3: ['turn-3'], c4: ['turn-4'], c5: ['turn-5'], c6: ['turn-6'] },
+      says: [
+        { ...note, title: '第一句的笔记' },
+        { ...note, title: '第二句的笔记' },
+        { ...note, title: '第三句的笔记' },
+        { ...note, title: '第四句的笔记' },
+        { ...note, title: '第五句的笔记' },
+        { ...note, title: '第六句的笔记' }
+      ]
+    })
+    await plugin.schedule('retry')
+    // One run writes up a few turns rather than all of them: a run that went on past the host's limit of calls per
+    // call could run out after a note was written and before it was marked filed, and write the same turn a second
+    // time on the next run. What is left is owed, and the next run picks it up.
+    expect(asks(plugin)).toBe(4)
+    const text = await filed(root)
+    expect(text).toContain('第一句的笔记')
+    expect(text).toContain('第四句的笔记')
+    expect(text).not.toContain('第五句的笔记')
+    expect(owedTurnIds(plugin, 'c4')).toEqual([])
+    expect(owedTurnIds(plugin, 'c5')).toEqual(['turn-5'])
+
+    await plugin.schedule('retry')
+    expect(asks(plugin)).toBe(6)
+    expect(await filed(root)).toContain('第五句的笔记')
+    expect(await filed(root)).toContain('第六句的笔记')
+    expect(owedTurnIds(plugin, 'c5')).toEqual([])
+  })
+
+  it('writes up a few turns one conversation is owed at a time', async () => {
+    const root = await folder()
+    const plugin = setup({
+      settings: { vaultPath: root },
+      pages: {
+        c1: [
+          [user('第一句提问'), agent('第一句回复。'), turn('turn-1')],
+          [user('第二句提问'), agent('第二句回复。'), turn('turn-2')],
+          [user('第三句提问'), agent('第三句回复。'), turn('turn-3')],
+          [user('第四句提问'), agent('第四句回复。'), turn('turn-4')],
+          [user('第五句提问'), agent('第五句回复。'), turn('turn-5')],
+          [user('第六句提问'), agent('第六句回复。'), turn('turn-6')]
+        ]
+      },
+      owed: { c1: ['turn-1', 'turn-2', 'turn-3', 'turn-4', 'turn-5', 'turn-6'] },
+      says: [
+        { ...note, title: '第一句的笔记' },
+        { ...note, title: '第二句的笔记' },
+        { ...note, title: '第三句的笔记' },
+        { ...note, title: '第四句的笔记' },
+        { ...note, title: '第五句的笔记' },
+        { ...note, title: '第六句的笔记' }
+      ]
+    })
+    await plugin.schedule('retry')
+    // One conversation holding many owed turns does not get the whole run: a few are written up and the rest waits
+    // for the next run, rather than one conversation taking the run's whole time.
+    expect(asks(plugin)).toBe(4)
+    expect(owedTurnIds(plugin, 'c1')).toEqual(['turn-5', 'turn-6'])
+    await plugin.schedule('retry')
+    expect(asks(plugin)).toBe(6)
+    expect(owedTurnIds(plugin, 'c1')).toEqual([])
+  })
+
+  it('writes up what was read when a turn runs past the pages a read walks back through', async () => {
+    const root = await folder()
+    // A conversation older than the pages a read will walk back through, and one whose turn markers are only on the
+    // newest page: the beginning of the turn was never on a page that was read.
+    const walk: Item[][] = Array.from({ length: 12 }, (_, page) => [user(`第${page}页的提问`), agent(`第${page}页的回复。`)])
+    walk[11] = [user('最新页提问'), agent('最新页回复。'), turn('turn-1')]
+    const plugin = setup({ settings: { vaultPath: root }, owed: { c1: ['turn-1'] }, pages: { c1: walk } })
+    await plugin.schedule('retry')
+    // A turn whose beginning ran past the pages a read walks back through is written up from what was read rather than
+    // dropped: a note about the part of the turn that was read is worth more than no note at all, and only a turn
+    // whose id was never read back is dropped.
+    expect(asks(plugin)).toBe(1)
+    expect(asked(plugin)).toContain('最新页回复')
+    expect(asked(plugin)).toContain('第2页的回复')
+    expect(asked(plugin)).not.toContain('第0页的回复')
+    expect(asked(plugin)).not.toContain('第1页的回复')
+    expect(await filed(root)).toContain('把 token 加进配置')
+    expect(kept(plugin)).toContain('done:c1')
+    expect(owedTurnIds(plugin, 'c1')).toEqual([])
+  })
+
   it('says nothing when there is nothing owed', async () => {
     const root = await folder()
     const plugin = setup({ settings: { vaultPath: root } })
@@ -576,24 +683,67 @@ describe('the retry', () => {
 })
 
 describe('a folder that is not one to write into', () => {
-  it('leaves the turn alone when no folder is set', async () => {
+  // A folder that is not set, or that cannot take a write, is not one to write a turn down for: the mark would come to
+  // nothing, and marks that pile up cost the host calls the schedule would need to clear them.
+  it('writes nothing down when no folder is set', async () => {
     const plugin = setup({})
+    await plugin.event('turn.ended', ended())
+    expect(kept(plugin)).not.toContain('pending:')
     await plugin.schedule('retry')
     expect(asks(plugin)).toBe(0)
   })
 
-  it('leaves the turn alone when the folder is a file', async () => {
+  it('writes nothing down when the folder is a file', async () => {
     const root = await folder()
     const file = path.join(root, 'not-a-folder')
     await writeFile(file, '', 'utf8')
     const plugin = setup({ settings: { vaultPath: file } })
+    await plugin.event('turn.ended', ended())
+    expect(kept(plugin)).not.toContain('pending:')
     await plugin.schedule('retry')
     expect(asks(plugin)).toBe(0)
   })
 
-  it('leaves the turn alone when the folder is gone', async () => {
+  it('writes nothing down when the folder is gone', async () => {
     const plugin = setup({ settings: { vaultPath: path.join(os.tmpdir(), 'knowledge-archive-nope', 'nothing') } })
+    await plugin.event('turn.ended', ended())
+    expect(kept(plugin)).not.toContain('pending:')
     await plugin.schedule('retry')
     expect(asks(plugin)).toBe(0)
+  })
+
+  it('writes nothing down when the folder cannot be written', async () => {
+    const root = await folder()
+    const plugin = setup({ settings: { vaultPath: root } })
+    await chmod(root, 0o500)
+    try {
+      await plugin.event('turn.ended', ended())
+      expect(kept(plugin)).not.toContain('pending:')
+      await plugin.schedule('retry')
+      expect(asks(plugin)).toBe(0)
+    } finally {
+      await chmod(root, 0o700)
+    }
+  })
+
+  it('leaves what was owed alone while the folder cannot be written, and writes it once it can', async () => {
+    const root = await folder()
+    const plugin = setup({ settings: { vaultPath: root }, owed: { c1: ['turn-1'] } })
+    await chmod(root, 0o500)
+    try {
+      await plugin.schedule('retry')
+      // A folder that cannot take a write is not one to spend a try on: what was owed for it stays owed rather than
+      // used up on a turn that could not be written.
+      expect(asks(plugin)).toBe(0)
+      expect(owedTurnIds(plugin, 'c1')).toEqual(['turn-1'])
+    } finally {
+      await chmod(root, 0o700)
+    }
+    await plugin.schedule('retry')
+    // The folder is back, and the turn still owed is read again, so a note comes of it.
+    expect(asks(plugin)).toBe(1)
+    expect(await filed(root)).toContain('把 token 加进配置')
+    expect(kept(plugin)).toContain('done:c1')
+    expect(owedTurnIds(plugin, 'c1')).toEqual([])
   })
 })

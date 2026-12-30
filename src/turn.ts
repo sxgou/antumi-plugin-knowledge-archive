@@ -123,18 +123,20 @@ export async function readTurn(host: PluginHostClient, conversationId: string, t
     // An older page goes in front of what has been read so far, since history comes back newest last.
     items = [...pageOf.items, ...items]
     const here = items.findIndex((item) => item?.kind === 'turn' && item.id === turnId)
-    if (here >= 0 && items.slice(0, here).some((item) => item?.kind === 'turn')) {
-      // The turn before this one closed on a page already read, so this turn's own words are whole here.
+    if (here >= 0) {
+      // The turn is here, and what came before it is the turn that closed before this one.
       at = here
-      break
+      // Where this turn's words start was read on a page already read, so nothing earlier is read.
+      if (items.slice(0, here).some((item) => item?.kind === 'turn')) break
     }
     if (!pageOf.before) {
-      // The oldest page has been read and holds no marker before this turn, so there is none to run from.
-      at = here
+      // The oldest page has been read, so there is nothing earlier to read.
       break
     }
     before = pageOf.before
   }
-  if (at < 0) return null
-  return write(turnId, segment(items, at))
+  // The turn that was found is written up from what was read even when the reading ran out of pages before its
+  // beginning was found: a note about the part of the turn that was read is worth more than no note at all, and
+  // only a turn whose id was never read back is dropped.
+  return at < 0 ? null : write(turnId, segment(items, at))
 }

@@ -3,7 +3,7 @@ import type { PluginCallFields, PluginCommandResult, PluginEventOf, PluginSchedu
 import { owed } from './archive.js'
 import * as state from './state.js'
 import { latestCompletedTurnId } from './turn.js'
-import { SUBDIR, vault, writable } from './vault.js'
+import { SUBDIR, usable, vault, writable } from './vault.js'
 
 // The three ways in, and what each is for.
 //
@@ -25,6 +25,9 @@ export function events() {
       // A turn that went badly has nothing to archive yet: what the user asked for did not happen.
       if (event.data.outcome !== 'completed') return
       try {
+        // A folder that is not set, or that cannot take a write, is not one to write down a turn for: the mark would
+        // come to nothing, and marks that pile up cost the host calls the schedule would need to clear them.
+        if (!(await usable(context.settings))) return
         // Find the turn's id, record it as owed, and return immediately. The actual archiving happens in the
         // schedule, which has a time budget and can process multiple turns without missing any.
         const turnId = await latestCompletedTurnId(context.host, event.data.conversationId)

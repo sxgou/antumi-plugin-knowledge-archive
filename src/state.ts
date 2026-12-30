@@ -58,13 +58,22 @@ export async function owe(host: PluginHostClient, conversationId: string, turnId
   await put(host, owedKey(conversationId), [...rest, { turnId, at: Date.now(), attempts: 0 }])
 }
 
-// The turns the plugin still owes a note for, across all conversations.
-export async function owedTurns(host: PluginHostClient): Promise<Array<{ conversationId: string; turnId: string }>> {
+// The turns the plugin still owes a note for, across all conversations, up to a limit.
+//
+// A limit rather than all of them, on the turns and on the keys alike: reading a key costs a host call, and a run
+// that spent the calls the host allows on reading would have none left to write notes with.
+export async function owedTurns(host: PluginHostClient, limit = 4): Promise<Array<{ conversationId: string; turnId: string }>> {
+  if (limit <= 0) return []
   const out: Array<{ conversationId: string; turnId: string }> = []
-  for (const key of await host.storage.keys(OWED)) {
+  // A key past this many is no key left to read this run, so what it holds is owed on the next one.
+  for (const key of (await host.storage.keys(OWED)).slice(0, limit * 2)) {
     const conversationId = key.slice(OWED.length)
     if (!conversationId) continue
-    for (const mark of await read(host, key)) out.push({ conversationId, turnId: mark.turnId })
+    for (const mark of await read(host, key)) {
+      out.push({ conversationId, turnId: mark.turnId })
+      // One conversation holding many owed turns does not get the whole run: the rest waits for the next one.
+      if (out.length >= limit) return out
+    }
   }
   return out
 }

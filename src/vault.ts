@@ -61,3 +61,13 @@ export async function writable(root: string): Promise<boolean> {
     return false
   }
 }
+
+// The folder the user set, and one that may take a write right now. A folder that is not set, or that cannot take a
+// write, is not one to wait on, so nothing is written down as owed for it.
+export async function usable(settings: PluginCallFields['settings']): Promise<Vault | null> {
+  const folder = await vault(settings)
+  if (!folder) return null
+  // 自动归档 子目录还没建时它自己说不了可不可写，这时看根目录；已经建了则看真正要写入的目录。
+  const archiveExists = await stat(folder.dir).then((entry) => entry.isDirectory(), () => false)
+  return (await writable(archiveExists ? folder.dir : folder.root)) ? folder : null
+}

@@ -2,7 +2,7 @@ import { PluginHostError, type PluginCallFields, type PluginHostClient } from '@
 import { answer } from './answer.js'
 import { prompt } from './prompt.js'
 import { write } from './note.js'
-import { vault } from './vault.js'
+import { usable } from './vault.js'
 import * as state from './state.js'
 import { readTurn } from './turn.js'
 
@@ -12,9 +12,14 @@ import { readTurn } from './turn.js'
 
 const MAX_TOKENS = 2_048
 
+// How many turns one run of the schedule writes up.
+const MAX_TURNS = 4
+
 // A turn the host would not show, or one that has already had its way with, is left alone.
 export async function archive(host: PluginHostClient, settings: PluginCallFields['settings'], conversationId: string, turnId?: string): Promise<boolean> {
-  const folder = await vault(settings)
+  const folder = await usable(settings)
+  // A folder that is not there, or that cannot take a write, leaves what was owed for it alone: no try is spent on
+  // it, and the schedule picks it up once the folder is back.
   if (!folder) return false
   let turn
   try {
@@ -66,16 +71,27 @@ export async function archive(host: PluginHostClient, settings: PluginCallFields
   return true
 }
 
-// Every turn the plugin still owes a note for, one at a time, since a turn that went unfiled is a turn
-// the user will look for later.
-export async function owed(host: PluginHostClient, settings: PluginCallFields['settings'], options?: { signal?: AbortSignal; budgetMs?: number }): Promise<number> {
+// Turns the plugin still owes a note for, a few at a time, since a turn that went unfiled is a turn the user
+// will look for later.
+//
+// A few rather than all of them, and a budget to go with it: a run that went on past the host's limit of calls per
+// call would run out after a note was written and before it was marked filed, and write the same turn a second time
+// on the next run. What is left is owed, and the next run of the schedule picks it up.
+export async function owed(
+  host: PluginHostClient,
+  settings: PluginCallFields['settings'],
+  options?: { signal?: AbortSignal; budgetMs?: number; maxTurns?: number }
+): Promise<number> {
   const budgetMs = options?.budgetMs ?? 35_000
+  const maxTurns = options?.maxTurns ?? MAX_TURNS
   const started = Date.now()
   let wrote = 0
-  const turns = await state.owedTurns(host)
-  for (const { conversationId, turnId } of turns) {
-    // Check if we've run out of time or been cancelled before starting the next turn.
-    if (options?.signal?.aborted || Date.now() - started >= budgetMs) break
+  let tried = 0
+  for (const { conversationId, turnId } of await state.owedTurns(host, maxTurns)) {
+    // Check how many turns are left to try, and whether we've run out of time or been cancelled, before starting the
+    // next one: whatever is left is owed for the next run rather than dropped.
+    if (tried >= maxTurns || options?.signal?.aborted || Date.now() - started >= budgetMs) break
+    tried += 1
     if (await archive(host, settings, conversationId, turnId)) wrote += 1
   }
   return wrote

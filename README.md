@@ -2,7 +2,7 @@
 
 **插件名称：知识库自动归档**  
 **插件 ID：`sxgou.knowledge-archive`**  
-**版本：0.1.6**  
+**版本：0.1.7**  
 **适用：Antumi 插件接口 0.25.0 及以上**
 
 ## 插件介绍
@@ -23,7 +23,7 @@
 **从插件市场安装**（上架后）：打开 Antumi 左下角的「插件市场」，搜索「知识库自动归档」，点「安装」。
 
 **从 GitHub Release 安装**：打开「设置 → 插件 → 从其他位置安装 → GitHub Release」，填
-`sxgou/antumi-plugin-knowledge-archive`，标签填 `v0.1.6`，确认访问清单后安装。
+`sxgou/antumi-plugin-knowledge-archive`，标签填 `v0.1.7`，确认访问清单后安装。
 
 **源码或本地安装**：
 
@@ -37,7 +37,7 @@ npm run check
 `npm run check` 会做类型检查、测试和打包，得到：
 
 - `dist/plugin/`：开发模式加载的目录；
-- `dist/antumi-plugin-knowledge-archive-0.1.6.zip`：Release 上传的安装包。
+- `dist/antumi-plugin-knowledge-archive-0.1.7.zip`：Release 上传的安装包。
 
 在 Antumi 打开「设置 → 插件」→「开发者模式」→「加载开发中的插件」，选择 `dist/plugin/` 目录（不要选 `dist/`）。
 
@@ -126,6 +126,7 @@ tags:
 - 最多尝试 3 次，仍未成功就放弃这一轮，不再反复打扰；
 - 成功的轮次和模型明确跳过的轮次不会重复归档；
 - 一次定时任务最多整理 4 轮（35 秒预算内也一样），读取待处理记录最多覆盖 4 轮 8 个会话，剩下的下次再处理；
+- 超过 7 天已过期的待处理记录在读取时会被清理，不再占用每次读取的 8 个会话名额；
 - 一轮对话的原文一次最多读 10 页，更早的读不到时，用已经读到的部分整理，不会整轮丢掉。
 
 ## 权限说明
@@ -160,7 +161,7 @@ tags:
 
 ## 开发与本地调试
 
-- 源码结构与测试：`src/` 下按职责拆分，`npm test` 运行 71 项测试；`npm run check` 做类型检查、测试和打包。
+- 源码结构与测试：`src/` 下按职责拆分，`npm test` 运行 72 项测试；`npm run check` 做类型检查、测试和打包。
 - 本地修改代码后运行 `npm run build`，开发模式下 Antumi 会自动重新加载 `dist/plugin/`。
 - 改笔记排版看 `src/note.ts`，改整理提示词看 `src/prompt.ts`，改访问范围看 `manifest.json`（改插件 ID 或名称后需要同步 `package.json` 的版本）。
 - 注意：插件的后台每次调用都是新进程，内存状态不会保留，需要记住的信息写入 `host.storage`。

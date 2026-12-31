@@ -673,6 +673,34 @@ describe('the retry', () => {
     expect(owedTurnIds(plugin, 'c1')).toEqual([])
   })
 
+  it('drops the records that have gone out of date, and writes up the turn that is still owed', async () => {
+    const root = await folder()
+    const plugin = setup({
+      settings: { vaultPath: root },
+      chats: { 'z-new': { page: [user('新会话的提问'), agent('新会话的回复。'), turn('turn-1')] } }
+    })
+    // Eight records that have gone out of date, and one that is still owed, sorted the way the host hands keys back.
+    const gone = 8 * 24 * 60 * 60 * 1000
+    for (let index = 0; index < 8; index++) {
+      await plugin.storage.set(`pending:old-${index}`, [{ turnId: `turn-old-${index}`, at: Date.now() - gone, attempts: 0 }])
+    }
+    await plugin.storage.set('pending:z-new', [{ turnId: 'turn-1', at: Date.now(), attempts: 0 }])
+    await plugin.schedule('retry')
+    // A record out of date holds nothing a note could come of, so it is dropped rather than read again on the next
+    // run, and the keys a run reads are keys a note could come of.
+    expect(asks(plugin)).toBe(0)
+    expect(kept(plugin)).not.toContain('pending:old-')
+    expect(kept(plugin)).toContain('pending:z-new')
+
+    await plugin.schedule('retry')
+    // The conversation that was behind the out-of-date records is owed on the run after them, rather than waiting
+    // on a record that will never come right.
+    expect(asks(plugin)).toBe(1)
+    expect(await filed(root)).toContain('把 token 加进配置')
+    expect(owedTurnIds(plugin, 'z-new')).toEqual([])
+    expect(kept(plugin)).toContain('done:z-new')
+  })
+
   it('says nothing when there is nothing owed', async () => {
     const root = await folder()
     const plugin = setup({ settings: { vaultPath: root } })

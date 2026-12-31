@@ -69,7 +69,15 @@ export async function owedTurns(host: PluginHostClient, limit = 4): Promise<Arra
   for (const key of (await host.storage.keys(OWED)).slice(0, limit * 2)) {
     const conversationId = key.slice(OWED.length)
     if (!conversationId) continue
-    for (const mark of await read(host, key)) {
+    const marks = await read(host, key)
+    // A key whose marks have all gone out of date holds nothing a note could come of, and it still takes up one of
+    // the keys a run reads before it reaches the conversations that are. So it is dropped, and the next run reads
+    // past it.
+    if (!marks.length) {
+      await host.storage.delete(key)
+      continue
+    }
+    for (const mark of marks) {
       out.push({ conversationId, turnId: mark.turnId })
       // One conversation holding many owed turns does not get the whole run: the rest waits for the next one.
       if (out.length >= limit) return out
